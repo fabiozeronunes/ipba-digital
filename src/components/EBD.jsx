@@ -287,6 +287,26 @@ const EBD = () => {
   const isImageUrl = (url) => /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url)
   const isAudioUrl = (url) => /\.(mp3|wav|ogg|m4a|aac|flac)(\?|$)/i.test(url)
 
+  /* Download de anexo (imagem, arquivo ou áudio) — blob pra funcionar em domínio externo */
+  const downloadAttachment = async (url, name) => {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      const href = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = href
+      a.download = name || url.split('/').pop() || 'anexo'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(href), 5000)
+    } catch {
+      /* fallback: abre em nova aba (salvar manualmente) */
+      window.open(url, '_blank', 'noopener')
+    }
+  }
+
   const startEdit = (lesson) => {
     setEditId(lesson.id)
     setDraft({
@@ -595,19 +615,38 @@ const EBD = () => {
                                   }}
                                   onError={(e) => { e.currentTarget.style.display = 'none' }}
                                 />
-                              ) : a.kind === 'audio' || isAudioUrl(a.url) ? (
+                              ) : null}
+                              {a.kind === 'audio' || isAudioUrl(a.url) ? (
                                 <audio src={a.url} controls style={{ width: '100%' }} />
-                              ) : (
+                              ) : a.kind !== 'image' && !isImageUrl(a.url) ? (
                                 <a href={a.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
                                   {a.name || `Ver anexo da aula ${number}`}
                                 </a>
-                              )}
+                              ) : null}
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-small"
+                                style={{ marginTop: 6, alignSelf: 'flex-start' }}
+                                onClick={() => downloadAttachment(a.url, a.name || `aula-${number}-anexo`)}
+                              >
+                                ⬇ Baixar {a.kind === 'image' || isImageUrl(a.url) ? 'imagem' : a.kind === 'audio' || isAudioUrl(a.url) ? 'áudio' : 'arquivo'}
+                              </button>
                             </div>
                           ))}
                           {!lesson.attachments?.length && lesson.attachment_url && (
-                            <a href={lesson.attachment_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
-                              Ver anexo da aula {number}
-                            </a>
+                            <>
+                              <a href={lesson.attachment_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
+                                Ver anexo da aula {number}
+                              </a>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-small"
+                                style={{ marginTop: 6, alignSelf: 'flex-start' }}
+                                onClick={() => downloadAttachment(lesson.attachment_url, `aula-${number}-anexo`)}
+                              >
+                                ⬇ Baixar anexo
+                              </button>
+                            </>
                           )}
                         </div>
                       ) : null}

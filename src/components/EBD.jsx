@@ -52,6 +52,7 @@ const EBD = () => {
     } else {
       setLessons(lres.data || [])
     }
+    setLoading(false)
 
     const cres = await supabase.from('ebd_course').select('total_lessons').eq('id', 1).maybeSingle()
     if (!cres.error && cres.data) {

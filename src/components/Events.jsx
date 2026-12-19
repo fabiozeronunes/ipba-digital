@@ -521,15 +521,26 @@ const Events = ({ adminView = false }) => {
             </div>
 
             {draft.banner_url && (
-              <img
-                className="event-banner event-banner--preview"
-                src={draft.banner_url}
-                alt="Prévia do banner"
-                style={draft.banner_ratio === '9:16'
-                  ? { aspectRatio: '9 / 16', width: '55%', margin: '0 auto 12px' }
-                  : undefined}
-                onError={(e) => { e.currentTarget.style.display = 'none' }}
-              />
+              <>
+                <img
+                  className="event-banner event-banner--preview"
+                  src={draft.banner_url}
+                  alt="Prévia do banner"
+                  style={draft.banner_ratio === '9:16'
+                    ? { aspectRatio: '9 / 16', width: '55%', margin: '0 auto 12px' }
+                    : undefined}
+                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                />
+                <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => setDraft({ ...draft, banner_url: '' })}
+                  >
+                    Remover banner
+                  </button>
+                </div>
+              </>
             )}
 
             <div className="item-actions">

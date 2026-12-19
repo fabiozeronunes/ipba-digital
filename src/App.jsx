@@ -13,6 +13,8 @@ import Announcements from './components/Announcements'
 import Profile from './components/Profile'
 import Events from './components/Events'
 import AdminPanel from './components/AdminPanel'
+import Dashboard from './components/Dashboard'
+import EBD from './components/EBD'
 import PrayerRequests from './components/PrayerRequests'
 import Studies from './components/Studies'
 import VerseOfDay from './components/VerseOfDay'
@@ -60,6 +62,8 @@ function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/admin/events" element={<Events adminView />} />
           <Route path="/admin" element={<AdminPanel />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/ebd" element={<EBD />} />
           <Route path="/announcements" element={<Announcements />} />
           <Route path="/admin/announcements" element={<Announcements adminView />} />
         </Route>

@@ -33,6 +33,9 @@ const Home = () => {
   const [verse, setVerse] = useState(null) /* versículo do dia */
   const [widgets, setWidgets] = useState({}) /* widget_key -> bool (Home) */
   const [banners, setBanners] = useState({}) /* section_key -> {image_url, link_url} */
+  const [wOrder, setWOrder] = useState(
+    ['videos', 'versiculos', 'eventos', 'informativos', 'doacoes']
+  ) /* ordem das caixas na Home (Painel → Badges da Home) */
 
   /* Teste de push local: mostra notificação igual o push real */
   const testPush = async () => {
@@ -160,6 +163,26 @@ const Home = () => {
       console.error('Error fetching home widgets:', e)
     }
 
+    /* Ordem das caixas (sort_order; coluna ausente = ordem padrão) */
+    try {
+      const { data, error } = await supabase
+        .from('home_widgets')
+        .select('widget_key, sort_order')
+      if (!error && data && data.length > 0) {
+        const def = ['videos', 'versiculos', 'eventos', 'informativos', 'doacoes']
+        const sorted = [...data].sort(
+          (a, b) =>
+            (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+            def.indexOf(a.widget_key) - def.indexOf(b.widget_key)
+        )
+        const keys = sorted.map((r) => r.widget_key)
+        def.forEach((k) => { if (!keys.includes(k)) keys.push(k) })
+        setWOrder(keys)
+      }
+    } catch (e) {
+      console.error('Error fetching widget order:', e)
+    }
+
     /* Banners de chamada (Painel Admin → "Banners da Home") */
     try {
       const { data, error } = await supabase
@@ -178,6 +201,12 @@ const Home = () => {
 
   /* true salvo = visível; ausente = visível */
   const show = (key) => widgets[key] !== false
+
+  /* Posição da caixa na Home conforme ordem do Painel */
+  const homeOrder = (key) => {
+    const i = wOrder.indexOf(key)
+    return i === -1 ? 50 : i + 1
+  }
 
   /* Banner de chamada no topo da seção (ex.: doações) */
   const renderBanner = (key) => {
@@ -202,6 +231,37 @@ const Home = () => {
         {img}
       </a>
     ) : img
+  }
+
+  /* Compartilhar versículo (botão-ícone no badge) */
+  const copyVerse = (text) => {
+    if (!navigator.clipboard) {
+      setShareCopy('API não suportada')
+      return
+    }
+    navigator.clipboard.writeText(text)
+      .then(() => setShareCopy('copiado'))
+      .catch(() => setShareCopy('Erro ao copiar'))
+  }
+
+  const shareVerse = async () => {
+    const text = `"${verse.verse_text}" — ${verse.reference}`
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Versículo do Dia IPBA',
+          text,
+          url: window.location.href,
+        })
+        setShareCopy('link enviado')
+      } catch (e) {
+        if (e?.name === 'AbortError') return /* usuário cancelou */
+        console.warn('Share failed', e)
+        copyVerse(text)
+      }
+    } else {
+      copyVerse(text)
+    }
   }
 
   useEffect(() => {
@@ -328,7 +388,7 @@ const Home = () => {
 
         {/* ===== VÍDEOS DE CULTO (estilo YouTube) ===== */}
         {show('videos') && (
-        <section className="feed-section" aria-label="Vídeos de culto">
+        <section className="feed-section" aria-label="Vídeos de culto" style={{ order: homeOrder('videos') }}>
           {renderBanner('videos')}
           <div className="feed-head">
             <h3 className="feed-title">Vídeos de Culto</h3>
@@ -383,16 +443,17 @@ const Home = () => {
 
       {/* ===== VERSÍCULO DO DIA (embaixo dos vídeos) ===== */}
       {show('versiculos') && verse && (
-        <>
+        <div style={{ order: homeOrder('versiculos') }}>
         {renderBanner('versiculos')}
         <div
           style={{
             background: '#173541',
             color: '#ffffff',
             borderRadius: 12,
-            padding: '16px 18px',
+            padding: '16px 46px 16px 18px',
             marginBottom: 16,
             marginTop: 12,
+            position: 'relative',
           }}
         >
           <div
@@ -412,49 +473,49 @@ const Home = () => {
           <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700 }}>
             — {verse.reference}
           </div>
-          {shareCopy ? (
-            <small style={{ color: '#666', fontSize: '11px' }}>
-              Copiado! {shareCopy}
+          <button
+            type="button"
+            aria-label="Compartilhar versículo"
+            title="Compartilhar"
+            onClick={shareVerse}
+            style={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              width: 28,
+              height: 28,
+              padding: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: '50%',
+              border: 'none',
+              background: 'rgba(255,255,255,0.15)',
+              color: '#fff',
+              cursor: 'pointer',
+            }}
+          >
+            <Icon name="share" width={15} height={15} />
+          </button>
+          {shareCopy && (
+            <small style={{ display: 'block', marginTop: 6, fontSize: 11, opacity: 0.85 }}>
+              {shareCopy === 'copiado' ? 'Copiado!' : shareCopy}
             </small>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-ghost btn-small"
-              onClick={() => {
-                if (navigator.share) {
-                  navigator
-                    .share({
-                      title: 'Versículo do Dia IPBA',
-                      text: `"${verse.verse_text}" — ${verse.reference}`,
-                      url: window.location.href,
-                    })
-                    .then(() => setShareCopy('� link enviado'))
-                    .catch((e) => {
-                      console.warn('Share failed', e)
-                      fallbackCopy()
-                    })
-                } else {
-                  fallbackCopy()
-                }
-              }}
-            >
-              Compartilhar
-            </button>
           )}
         </div>
-        </>
+        </div>
       )}
 
       {/* ===== EVENTOS ===== */}
         {show('eventos') && (
-        <section className="feed-section" aria-label="Eventos">
-          {renderBanner('eventos')}
+        <section className="feed-section" aria-label="Eventos" style={{ order: homeOrder('eventos') }}>
           <div className="feed-head">
             <h3 className="feed-title">Eventos</h3>
             <button type="button" className="btn-link" onClick={() => navigate('/events')}>
               Ver todos
             </button>
           </div>
+          {renderBanner('eventos')}
 
           {events.length === 0 ? (
             <div className="empty">
@@ -464,46 +525,9 @@ const Home = () => {
           ) : (
             <div className="list">
               {events.map((ev) => {
-                // Extrai ID do YouTube se houver vídeo
-                const ytId = (url) => {
-                  const m = String(url).match(
-                    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/
-                  )
-                  return m ? m[1] : null
-                }
-                const hasVideo = ytId(ev.video_url)
-                // Usa banner_url se disponível, senão YouTube, senão ícone padrão
-                const hasBanner = ev.banner_url && ev.banner_url.trim().length > 0
-
                 return (
                   <article className="item" key={ev.id}>
                     <div className="item-head" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid #ececec' }}>
-                      <div style={ev.banner_ratio === '9:16'
-                      ? { flex: '0 0 25%', maxWidth: 136, minWidth: 80, aspectRatio: '9 / 16', borderRadius: 8, background: '#0e2f57', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12, overflow: 'hidden' }
-                      : { flex: '0 0 42%', maxWidth: 220, minWidth: 120, aspectRatio: '16 / 9', borderRadius: 8, background: '#0e2f57', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12, overflow: 'hidden' }}>
-                        {hasBanner ? (
-                          <img
-                            src={ev.banner_url}
-                            alt={ev.title}
-                            style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in' }}
-                            onClick={() => setZoomImg(ev.banner_url)}
-                          />
-                        ) : hasVideo ? (
-                          <img
-                            src={`https://img.youtube.com/vi/${ytId(ev.video_url)}/hqdefault.jpg`}
-                            alt={ev.title}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in' }}
-                            onClick={() => setZoomImg(`https://img.youtube.com/vi/${ytId(ev.video_url)}/hqdefault.jpg`)}
-                          />
-                        ) : (
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-                            <path d="M1 1l22 22" />
-                            <path d="M9.9 9.9a3 3 0 1 0 4.2 4.2" />
-                          </svg>
-                        )}
-                      </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <h4 className="item-title" style={{ margin: 0, fontSize: 13, color: '#173541' }}>
                           {ev.title}
@@ -564,7 +588,7 @@ const Home = () => {
 
         {/* ===== INFORMATIVOS ===== */}
         {show('informativos') && (
-        <section className="feed-section" aria-label="Informativos">
+        <section className="feed-section" aria-label="Informativos" style={{ order: homeOrder('informativos') }}>
           {renderBanner('informativos')}
           <div className="feed-head">
             <h3 className="feed-title">Informativos</h3>
@@ -639,14 +663,14 @@ const Home = () => {
 
         {/* ===== DOAÇÕES ===== */}
         {show('doacoes') && (
-        <section className="feed-section" aria-label="Doações">
-          {renderBanner('doacoes')}
+        <section className="feed-section" aria-label="Doações" style={{ order: homeOrder('doacoes') }}>
           <div className="feed-head">
             <h3 className="feed-title">Doações</h3>
             <button type="button" className="btn-link" onClick={() => navigate('/donations')}>
               Ver todas
             </button>
           </div>
+          {renderBanner('doacoes')}
           <div className="list">
             <article className="item">
               <div className="item-head">
@@ -749,19 +773,6 @@ const getRoleLabel = (role) => {
     visitante: 'Visitante',
   }
   return roles[role] || role
-}
-
-const fallbackCopy = () => {
-  const text = `"${verse.verse_text}" — ${verse.reference}`
-  if (!navigator.clipboard) {
-    setShareCopy('API não suportada')
-    return
-  }
-  navigator.clipboard.writeText(text).then(() => {
-    setShareCopy('📋 copiado')
-  }).catch(() => {
-    setShareCopy('Erro ao copiar')
-  })
 }
 
 const getRoleColor = (role) => {

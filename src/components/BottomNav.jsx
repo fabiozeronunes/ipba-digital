@@ -15,7 +15,9 @@ export const navItems = [
   { key: 'cells', path: '/cells', icon: 'grid', label: 'Células', requires: ALL_ROLES },
   { key: 'events', path: '/events', icon: 'event', label: 'Eventos', requires: ALL_ROLES },
   { key: 'studies', path: '/studies', icon: 'cross', label: 'Estudos', requires: ALL_ROLES },
+  { key: 'ebd', path: '/ebd', icon: 'book', label: 'EBD', requires: ALL_ROLES },
   { key: 'contributions', path: '/contributions', icon: 'money', label: 'Dízimos', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'membro'] },
+  { key: 'dashboard', path: '/dashboard', icon: 'chart', label: 'Dashboard', requires: ['admin'] },
   { key: 'admin', path: '/admin', icon: 'crown', label: 'Painel Admin', requires: ['admin'] },
 ]
 

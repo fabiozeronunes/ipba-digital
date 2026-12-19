@@ -86,6 +86,40 @@ const Contributions = () => {
         {error && <div className="form-alert" role="alert">{error}</div>}
         {ok && <div className="form-ok" role="status">{ok}</div>}
 
+        {/* ===== DADOS PIX DA IGREJA ===== */}
+        <div className="panel">
+          <div className="panel-title">Pagamento via PIX</div>
+          <div className="list">
+            <div className="item" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#173541' }}>
+                  Igreja Presbiteriana de Aquarius
+                </div>
+                <div style={{ fontSize: 13, color: '#555', marginTop: 4 }}>
+                  CNPJ: <strong id="pix-cnpj">07.824.429/0001-42</strong>
+                </div>
+                <div style={{ fontSize: 13, color: '#555' }}>
+                  Banco: <strong>Itaú Unibanco S.A.</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText('07.824.429/0001-42')
+                    setOk('CNPJ copiado.')
+                  } catch {
+                    setError('Não foi possível copiar. Copie manualmente: 07.824.429/0001-42')
+                  }
+                }}
+              >
+                Copiar CNPJ
+              </button>
+            </div>
+          </div>
+        </div>
+
         <form className="panel" onSubmit={addContribution}>
           <div className="panel-title">Nova contribuição</div>
 

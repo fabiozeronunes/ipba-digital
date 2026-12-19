@@ -11,6 +11,7 @@ const tiles = [
   { key: 'services', icon: 'calendar', label: 'Cultos', desc: 'Cultos e vídeos', path: '/admin/cults' },
   { key: 'events', icon: 'event', label: 'Eventos', desc: 'Criar, editar e excluir', path: '/admin/events' },
   { key: 'studies', icon: 'cross', label: 'Estudos', desc: 'Estudos bíblicos e vídeos', path: '/admin/studies' },
+  { key: 'ebd', icon: 'book', label: 'EBD', desc: 'Aulas, temas e presença', path: '/ebd' },
   { key: 'verses', icon: 'cross', label: 'Versículo', desc: 'Versículo do dia na Home', path: '/admin/verses' },
   { key: 'cells', icon: 'grid', label: 'Células', desc: 'Grupos e líderes', path: '/admin/cells' },
   { key: 'contributions', icon: 'money', label: 'Dízimos', desc: 'Ofertas e contribuições', path: '/contributions' },
@@ -35,6 +36,9 @@ const AdminPanel = () => {
   const [vis, setVis] = useState({}) /* screen_key -> bool */
   const [visMsg, setVisMsg] = useState('')
   const [widgets, setWidgets] = useState({}) /* widget_key -> bool (Home) */
+  const [wOrder, setWOrder] = useState(
+    homeWidgets.map((w) => w.key)
+  ) /* ordem das caixas na Home */
   const [wMsg, setWMsg] = useState('')
   const [banners, setBanners] = useState({}) /* section_key -> row */
   const [bMsg, setBMsg] = useState('')
@@ -71,6 +75,22 @@ const AdminPanel = () => {
         wres.data.forEach((r) => { wmap[r.widget_key] = r.visible })
         setWidgets(wmap)
       }
+
+      /* Ordem das caixas (sort_order; coluna ausente = ordem padrão) */
+      try {
+        const ores = await supabase.from('home_widgets').select('widget_key, sort_order')
+        if (!ores.error && ores.data && ores.data.length > 0) {
+          const def = homeWidgets.map((w) => w.key)
+          const sorted = [...ores.data].sort(
+            (a, b) =>
+              (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+              def.indexOf(a.widget_key) - def.indexOf(b.widget_key)
+          )
+          const keys = sorted.map((r) => r.widget_key)
+          def.forEach((k) => { if (!keys.includes(k)) keys.push(k) })
+          setWOrder(keys)
+        }
+      } catch { /* coluna sort_order pode não existir ainda */ }
 
       /* Banners da Home */
       const bres = await supabase
@@ -127,6 +147,36 @@ const AdminPanel = () => {
       return
     }
     setWMsg('Salvo.')
+  }
+
+  /* Mover badge pra cima/baixo (ordem na Home) */
+  const moveWidget = async (key, dir) => {
+    setWMsg('')
+    const i = wOrder.indexOf(key)
+    const j = i + dir
+    if (i === -1 || j < 0 || j >= wOrder.length) return
+    const next = [...wOrder]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    const prev = wOrder
+    setWOrder(next)
+    const { error } = await supabase.from('home_widgets').upsert(
+      next.map((k, idx) => ({
+        widget_key: k,
+        sort_order: idx,
+        updated_at: new Date().toISOString(),
+      })),
+      { onConflict: 'widget_key' }
+    )
+    if (error) {
+      setWOrder(prev)
+      setWMsg(
+        error.code === '42703' || (error.message || '').includes('sort_order')
+          ? 'Rode o SQL de ordem das badges (home_widgets.sort_order) no Supabase.'
+          : `Erro: ${error.message}`
+      )
+      return
+    }
+    setWMsg('Ordem salva.')
   }
 
   /* ===== Banners da Home (imagem de chamada por seção) ===== */
@@ -299,33 +349,57 @@ const AdminPanel = () => {
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-title">Badges da Home</div>
           <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666' }}>
-            Desmarque para esconder a caixa da tela Home. Salva automaticamente.
+            Desmarque para esconder a caixa da tela Home. Use ↑ ↓ para mudar a ordem.
+            Salva automaticamente.
           </p>
           {wMsg && (
-            <div className={wMsg === 'Salvo.' ? 'form-ok' : 'form-alert'} role="status">
+            <div className={wMsg === 'Salvo.' || wMsg === 'Ordem salva.' ? 'form-ok' : 'form-alert'} role="status">
               {wMsg}
             </div>
           )}
-          {homeWidgets.map((w) => (
-            <label
-              key={w.key}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '8px 0',
-                borderBottom: '1px solid #f2f2f2',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={widgets[w.key] !== false}
-                onChange={(e) => toggleWidget(w.key, e.target.checked)}
-              />
-              <span style={{ fontWeight: 600, fontSize: 14 }}>{w.label}</span>
-            </label>
-          ))}
+          {wOrder.map((key, idx) => {
+            const w = homeWidgets.find((x) => x.key === key)
+            if (!w) return null
+            return (
+              <div
+                key={w.key}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 0',
+                  borderBottom: '1px solid #f2f2f2',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={widgets[w.key] !== false}
+                  onChange={(e) => toggleWidget(w.key, e.target.checked)}
+                />
+                <span style={{ fontWeight: 600, fontSize: 14, flex: 1 }}>{w.label}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  aria-label={`Mover ${w.label} para cima`}
+                  disabled={idx === 0}
+                  style={{ padding: '2px 8px', opacity: idx === 0 ? 0.35 : 1 }}
+                  onClick={() => moveWidget(w.key, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  aria-label={`Mover ${w.label} para baixo`}
+                  disabled={idx === wOrder.length - 1}
+                  style={{ padding: '2px 8px', opacity: idx === wOrder.length - 1 ? 0.35 : 1 }}
+                  onClick={() => moveWidget(w.key, 1)}
+                >
+                  ↓
+                </button>
+              </div>
+            )
+          })}
         </div>
 
         <div className="panel" style={{ marginTop: 16 }}>

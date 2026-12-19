@@ -14,6 +14,7 @@ const emptyDraft = () => ({
   text_ref: '',
   notes: '',
   lesson_date: '',
+  attachment_url: '',
 })
 
 const EBD = () => {
@@ -29,6 +30,7 @@ const EBD = () => {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [totalInput, setTotalInput] = useState('')
+  const [uploading, setUploading] = useState(false)
 
   const load = async () => {
     const { data: { user } } = await supabase.auth.getUser()
@@ -115,6 +117,7 @@ const EBD = () => {
       text_ref: draft.text_ref.trim(),
       notes: draft.notes.trim(),
       lesson_date: draft.lesson_date || null,
+      attachment_url: draft.attachment_url || null,
     }
     const { error } = editId
       ? await supabase.from('ebd_lessons').update(payload).eq('id', editId)
@@ -199,6 +202,48 @@ const EBD = () => {
   const presentCount = (lesson) =>
     Object.values(attendance[lesson.id] || {}).filter(Boolean).length
 
+  /* Anexo da aula (imagem/documento) → bucket imagens-evento/pasta ebd */
+  const uploadAttachment = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setError('')
+    setOk('')
+    setUploading(true)
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error('Faça login para enviar o anexo.')
+
+      const { data, error } = await supabase.storage
+        .from('imagens-evento')
+        .upload(`ebd/${Date.now()}_${file.name}`, file, {
+          cacheControl: '3600',
+          upsert: false,
+        })
+      if (error) throw error
+
+      const { data: pub } = supabase.storage
+        .from('imagens-evento')
+        .getPublicUrl(data.path)
+
+      setDraft((d) => ({ ...d, attachment_url: pub.publicUrl }))
+      setOk('Anexo enviado. Salve a aula pra ficar salvo nele.')
+    } catch (err) {
+      const msg = err?.message || String(err)
+      setError(
+        msg.includes('row-level security') || msg.includes('policy')
+          ? 'Permissão negada. Rode CRIAR_EBD_ATTACHMENT.sql (coluna + pasta ebd) no Supabase.'
+          : `Erro no upload: ${msg}`
+      )
+    } finally {
+      setUploading(false)
+      e.target.value = ''
+    }
+  }
+
+  const removeAttachment = () => {
+    setDraft((d) => ({ ...d, attachment_url: '' }))
+  }
+
   const startEdit = (lesson) => {
     setEditId(lesson.id)
     setDraft({
@@ -208,6 +253,7 @@ const EBD = () => {
       text_ref: lesson.text_ref || '',
       notes: lesson.notes || '',
       lesson_date: lesson.lesson_date || '',
+      attachment_url: lesson.attachment_url || '',
     })
     setError('')
     setOk('')
@@ -353,6 +399,57 @@ const EBD = () => {
                   />
                 </div>
 
+                <div className="field">
+                  <label htmlFor="ebd-attachment">Anexo (imagem ou documento)</label>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label
+                      className="btn btn-ghost btn-small"
+                      style={{ cursor: 'pointer', margin: 0 }}
+                    >
+                      {uploading ? 'Enviando...' : 'Escolher arquivo'}
+                      <input
+                        id="ebd-attachment"
+                        type="file"
+                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                        style={{ display: 'none' }}
+                        disabled={uploading}
+                        onChange={uploadAttachment}
+                      />
+                    </label>
+                    {draft.attachment_url && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={removeAttachment}
+                      >
+                        Remover anexo
+                      </button>
+                    )}
+                  </div>
+                  {draft.attachment_url && (
+                    <div style={{ marginTop: 8 }}>
+                      {/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(draft.attachment_url) ? (
+                        <img
+                          src={draft.attachment_url}
+                          alt="Prévia do anexo"
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: 180,
+                            borderRadius: 8,
+                            border: '1px solid #ececec',
+                            display: 'block',
+                          }}
+                          onError={(e) => { e.currentTarget.style.display = 'none' }}
+                        />
+                      ) : (
+                        <a href={draft.attachment_url} target="_blank" rel="noopener noreferrer">
+                          Abrir anexo enviado
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="submit" className="btn">
                     {editId ? 'Salvar alterações' : 'Cadastrar aula'}
@@ -403,6 +500,34 @@ const EBD = () => {
 
                       {lesson?.notes && (
                         <p className="item-desc" style={{ margin: '6px 0 0' }}>{lesson.notes}</p>
+                      )}
+
+                      {lesson?.attachment_url && (
+                        <div style={{ marginTop: 8 }}>
+                          {/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(lesson.attachment_url) ? (
+                            <img
+                              src={lesson.attachment_url}
+                              alt={`Anexo da aula ${number}`}
+                              style={{
+                                maxWidth: '100%',
+                                maxHeight: 160,
+                                borderRadius: 8,
+                                border: '1px solid #ececec',
+                                display: 'block',
+                              }}
+                              onError={(e) => { e.currentTarget.style.display = 'none' }}
+                            />
+                          ) : (
+                            <a
+                              href={lesson.attachment_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ fontSize: 13 }}
+                            >
+                              Ver anexo da aula {number}
+                            </a>
+                          )}
+                        </div>
                       )}
 
                       {isLeader && (

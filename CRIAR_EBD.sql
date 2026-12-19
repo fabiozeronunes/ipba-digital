@@ -23,6 +23,7 @@ create table if not exists ebd_lessons (
   text_ref text,
   notes text,
   lesson_date date,
+  attachment_url text,
   done boolean not null default false,
   done_at timestamp with time zone,
   created_at timestamp with time zone default timezone('utc', now()),

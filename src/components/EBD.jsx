@@ -46,6 +46,8 @@ const EBD = () => {
   const [ok, setOk] = useState('')
   const [totalInput, setTotalInput] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const recorderRef = useRef(null)
 
   const load = async () => {
     const { data: { user } } = await supabase.auth.getUser()
@@ -98,7 +100,16 @@ const EBD = () => {
   useEffect(() => {
     mounted.current = true
     load()
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      const rec = recorderRef.current
+      if (rec && rec.state !== 'inactive') {
+        rec.onstop = null /* não faz upload se sair da tela gravando */
+        rec.stream?.getTracks().forEach((t) => t.stop())
+        rec.stop()
+      }
+      recorderRef.current = null
+    }
   }, [])
 
   const saveTotal = async (e) => {
@@ -234,9 +245,8 @@ const EBD = () => {
     audio: 'audio/*',
   }
 
-  const uploadAttachment = async (e, kind) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  /* Upload de arquivo (anexo comum ou gravação) → bucket imagens-evento/pasta ebd */
+  const sendFile = async (file, kind) => {
     setError('')
     setOk('')
     setUploading(true)
@@ -273,8 +283,49 @@ const EBD = () => {
       )
     } finally {
       setUploading(false)
-      e.target.value = ''
     }
+  }
+
+  const uploadAttachment = async (e, kind) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    await sendFile(file, kind)
+    e.target.value = ''
+  }
+
+  /* ===== GRAVAÇÃO DE ÁUDIO DA AULA ===== */
+  const startRecording = async () => {
+    setError('')
+    setOk('')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const rec = new MediaRecorder(stream)
+      const chunks = []
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' })
+        const file = new File([blob], `gravacao_${Date.now()}.${ext}`, { type: blob.type })
+        await sendFile(file, 'audio')
+      }
+      rec.start()
+      recorderRef.current = rec
+      setRecording(true)
+    } catch (err) {
+      setError(
+        err?.name === 'NotAllowedError'
+          ? 'Permissão de microfone negada. Libere o mic no navegador.'
+          : `Erro ao gravar: ${err?.message || err}`
+      )
+    }
+  }
+
+  const stopRecording = () => {
+    const rec = recorderRef.current
+    if (rec && rec.state !== 'inactive') rec.stop()
+    setRecording(false)
+    recorderRef.current = null
   }
 
   const removeAttachment = (idx) => {
@@ -500,6 +551,24 @@ const EBD = () => {
                         onChange={(e) => uploadAttachment(e, 'audio')}
                       />
                     </label>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      style={{
+                        margin: 0,
+                        background: recording ? '#c0392b' : undefined,
+                        borderColor: recording ? '#c0392b' : undefined,
+                      }}
+                      disabled={uploading}
+                      onClick={recording ? stopRecording : startRecording}
+                    >
+                      {recording ? '⏹ Parar gravação' : uploading ? 'Enviando...' : '🎙 Gravar áudio'}
+                    </button>
+                    {recording && (
+                      <span style={{ fontSize: 12, color: '#c0392b', fontWeight: 700 }}>
+                        ● Gravando... toque em Parar
+                      </span>
+                    )}
                   </div>
 
                   {(draft.attachments || []).length > 0 && (

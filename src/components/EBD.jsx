@@ -27,6 +27,7 @@ const EBD = () => {
   const [openLesson, setOpenLesson] = useState(null) /* lesson_id com lista de presença aberta */
   const [memberQuery, setMemberQuery] = useState('') /* busca na chamada */
   const [loading, setLoading] = useState(true)
+  const mounted = useRef(true)
   const [isLeader, setIsLeader] = useState(false)
   const [draft, setDraft] = useState(emptyDraft())
   const [editId, setEditId] = useState(null)
@@ -78,7 +79,11 @@ const EBD = () => {
     setLoading(false)
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    mounted.current = true;
+    load().finally(() => { mounted.current = false; });
+    return () => { mounted.current = false; };
+  }, [])
 
   const saveTotal = async (e) => {
     e.preventDefault()

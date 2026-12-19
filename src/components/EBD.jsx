@@ -8,6 +8,17 @@ import { Icon } from './Icon'
 /* Gestão da EBD (cadastrar, editar, marcar realizada, presença): só admin */
 const LEADER_ROLES = ['admin']
 
+/* Labels de função do membro (mesmos da tela Membros) */
+const roleLabels = {
+  admin: 'Administrador',
+  pastor: 'Pastor',
+  membro: 'Membro',
+  lider_celula: 'Líder de Célula',
+  presbitero: 'Presbítero',
+  diakono: 'Diácono',
+  visitante: 'Visitante',
+}
+
 const emptyDraft = () => ({
   lesson_number: '',
   title: '',
@@ -64,7 +75,7 @@ const EBD = () => {
     }
 
     /* Membros (chamada da aula) */
-    const mres = await supabase.from('members').select('id, name').order('name')
+    const mres = await supabase.from('members').select('id, name, function_role').order('name')
     if (!mounted.current) return
     if (!mres.error && mres.data) setMembers(mres.data)
 
@@ -674,7 +685,7 @@ const EBD = () => {
                                   marginBottom: 8,
                                 }}
                               />
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                                 {members
                                   .filter((m) =>
                                     (m.name || '')
@@ -690,17 +701,41 @@ const EBD = () => {
                                     onClick={() => togglePresence(lesson, m.id)}
                                     aria-pressed={present}
                                     style={{
-                                      padding: '6px 12px',
-                                      borderRadius: 999,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 8,
+                                      width: '100%',
+                                      padding: '9px 12px',
+                                      borderRadius: 8,
                                       border: present ? '1px solid #2f9e6e' : '1px solid #d5dce3',
                                       background: present ? '#e6f6ee' : '#ffffff',
                                       color: present ? '#1c7a4f' : '#444',
-                                      fontSize: 13,
+                                      fontSize: 14,
                                       fontWeight: present ? 700 : 500,
                                       cursor: 'pointer',
+                                      textAlign: 'left',
                                     }}
                                   >
-                                    {present ? '✓ ' : ''}{m.name}
+                                    <span style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      width: 18,
+                                      height: 18,
+                                      borderRadius: '50%',
+                                      border: present ? '1px solid #2f9e6e' : '1px solid #c3ccd6',
+                                      background: present ? '#2f9e6e' : '#fff',
+                                      color: '#fff',
+                                      fontSize: 12,
+                                      lineHeight: 1,
+                                      flexShrink: 0,
+                                    }}>
+                                      {present ? '✓' : ''}
+                                    </span>
+                                    <span style={{ flex: 1, minWidth: 0 }}>
+                                      {m.name}
+                                      {m.function_role ? ` — ${roleLabels[m.function_role] || m.function_role}` : ''}
+                                    </span>
                                   </button>
                                 )
                               })}

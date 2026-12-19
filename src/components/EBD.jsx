@@ -85,9 +85,9 @@ const EBD = () => {
   }
 
   useEffect(() => {
-    mounted.current = true;
-    load().finally(() => { mounted.current = false; });
-    return () => { mounted.current = false; };
+    mounted.current = true
+    load()
+    return () => { mounted.current = false }
   }, [])
 
   const saveTotal = async (e) => {
@@ -266,7 +266,6 @@ const EBD = () => {
     }
   }
 
-  setLoading(false)
   const removeAttachment = (idx) => {
     setDraft((d) => ({
       ...d,

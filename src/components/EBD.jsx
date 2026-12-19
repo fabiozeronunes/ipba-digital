@@ -46,7 +46,7 @@ const EBD = () => {
   const [ok, setOk] = useState('')
   const [totalInput, setTotalInput] = useState('')
   const [uploading, setUploading] = useState(false)
-  const [recording, setRecording] = useState(false)
+  const [recording, setRecording] = useState(null) /* lesson_id gravando ou null */
   const recorderRef = useRef(null)
 
   const load = async () => {
@@ -245,33 +245,36 @@ const EBD = () => {
     audio: 'audio/*',
   }
 
-  /* Upload de arquivo (anexo comum ou gravação) → bucket imagens-evento/pasta ebd */
+  /* Upload p/ bucket imagens-evento/pasta ebd — devolve {url, kind, name} */
+  const uploadToStorage = async (file, kind) => {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('Faça login para enviar o anexo.')
+
+    const { data, error } = await supabase.storage
+      .from('imagens-evento')
+      .upload(`ebd/${Date.now()}_${kind}_${file.name}`, file, {
+        cacheControl: '3600',
+        upsert: false,
+      })
+    if (error) throw error
+
+    const { data: pub } = supabase.storage
+      .from('imagens-evento')
+      .getPublicUrl(data.path)
+
+    return { url: pub.publicUrl, kind, name: file.name }
+  }
+
+  /* Anexo do form (fica no draft até salvar a aula) */
   const sendFile = async (file, kind) => {
     setError('')
     setOk('')
     setUploading(true)
     try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Faça login para enviar o anexo.')
-
-      const { data, error } = await supabase.storage
-        .from('imagens-evento')
-        .upload(`ebd/${Date.now()}_${kind}_${file.name}`, file, {
-          cacheControl: '3600',
-          upsert: false,
-        })
-      if (error) throw error
-
-      const { data: pub } = supabase.storage
-        .from('imagens-evento')
-        .getPublicUrl(data.path)
-
+      const att = await uploadToStorage(file, kind)
       setDraft((d) => ({
         ...d,
-        attachments: [
-          ...(d.attachments || []),
-          { url: pub.publicUrl, kind, name: file.name },
-        ],
+        attachments: [...(d.attachments || []), att],
       }))
       setOk(`${kind === 'image' ? 'Imagem' : kind === 'audio' ? 'Áudio' : 'Arquivo'} enviado. Salve a aula pra ficar salvo nele.`)
     } catch (err) {
@@ -293,8 +296,8 @@ const EBD = () => {
     e.target.value = ''
   }
 
-  /* ===== GRAVAÇÃO DE ÁUDIO DA AULA ===== */
-  const startRecording = async () => {
+  /* ===== GRAVAÇÃO DE ÁUDIO POR AULA ===== */
+  const startRecording = async (lesson) => {
     setError('')
     setOk('')
     try {
@@ -304,14 +307,35 @@ const EBD = () => {
       rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop())
-        const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'
-        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' })
-        const file = new File([blob], `gravacao_${Date.now()}.${ext}`, { type: blob.type })
-        await sendFile(file, 'audio')
+        try {
+          const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'
+          const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' })
+          const file = new File([blob], `aula${lesson.lesson_number}_gravacao_${Date.now()}.${ext}`, { type: blob.type })
+          setUploading(true)
+          const att = await uploadToStorage(file, 'audio')
+          /* Grava direto na aula (append no attachments) */
+          const next = [...(lesson.attachments || []), att]
+          const { error } = await supabase
+            .from('ebd_lessons')
+            .update({ attachments: next })
+            .eq('id', lesson.id)
+          if (error) throw error
+          setOk(`Áudio gravado e salvo na aula ${lesson.lesson_number}.`)
+          await load()
+        } catch (err) {
+          const msg = err?.message || String(err)
+          setError(
+            msg.includes('row-level security') || msg.includes('policy')
+              ? 'Permissão negada. Rode CRIAR_EBD_ATTACHMENT.sql no Supabase.'
+              : `Erro ao salvar gravação: ${msg}`
+          )
+        } finally {
+          setUploading(false)
+        }
       }
       rec.start()
       recorderRef.current = rec
-      setRecording(true)
+      setRecording(lesson.id)
     } catch (err) {
       setError(
         err?.name === 'NotAllowedError'
@@ -324,7 +348,7 @@ const EBD = () => {
   const stopRecording = () => {
     const rec = recorderRef.current
     if (rec && rec.state !== 'inactive') rec.stop()
-    setRecording(false)
+    setRecording(null)
     recorderRef.current = null
   }
 
@@ -551,24 +575,6 @@ const EBD = () => {
                         onChange={(e) => uploadAttachment(e, 'audio')}
                       />
                     </label>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      style={{
-                        margin: 0,
-                        background: recording ? '#c0392b' : undefined,
-                        borderColor: recording ? '#c0392b' : undefined,
-                      }}
-                      disabled={uploading}
-                      onClick={recording ? stopRecording : startRecording}
-                    >
-                      {recording ? '⏹ Parar gravação' : uploading ? 'Enviando...' : '🎙 Gravar áudio'}
-                    </button>
-                    {recording && (
-                      <span style={{ fontSize: 12, color: '#c0392b', fontWeight: 700 }}>
-                        ● Gravando... toque em Parar
-                      </span>
-                    )}
                   </div>
 
                   {(draft.attachments || []).length > 0 && (
@@ -745,6 +751,27 @@ const EBD = () => {
                               >
                                 Editar
                               </button>
+                              <button
+                                type="button"
+                                className="btn btn-small"
+                                style={{
+                                  background: recording === lesson.id ? '#c0392b' : undefined,
+                                  borderColor: recording === lesson.id ? '#c0392b' : undefined,
+                                }}
+                                disabled={uploading && recording !== lesson.id}
+                                onClick={() => (recording === lesson.id ? stopRecording() : startRecording(lesson))}
+                              >
+                                {recording === lesson.id
+                                  ? '⏹ Parar gravação'
+                                  : uploading
+                                    ? 'Enviando...'
+                                    : '🎙 Gravar áudio'}
+                              </button>
+                              {recording === lesson.id && (
+                                <span style={{ fontSize: 12, color: '#c0392b', fontWeight: 700, alignSelf: 'center' }}>
+                                  ● Gravando...
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-small"

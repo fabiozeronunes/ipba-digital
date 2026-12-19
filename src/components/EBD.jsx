@@ -567,7 +567,7 @@ const EBD = () => {
                         <p className="item-desc" style={{ margin: '6px 0 0' }}>{lesson.notes}</p>
                       )}
 
-                      {(lesson.attachments || []).length > 0 || lesson?.attachment_url ? (
+                      {(lesson?.attachments || []).length > 0 || lesson?.attachment_url ? (
                         <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
                           {(lesson.attachments || []).map((a, idx) => (
                             <div key={`${a.url}-${idx}`}>

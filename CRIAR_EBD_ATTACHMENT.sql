@@ -6,6 +6,7 @@
 -- ==============================================================
 
 alter table ebd_lessons add column if not exists attachment_url text;
+alter table ebd_lessons add column if not exists attachments jsonb default '[]';
 
 -- Upload de anexos da EBD (pasta ebd/) além das pastas já existentes
 drop policy if exists "Authenticated upload donations photos" on storage.objects;

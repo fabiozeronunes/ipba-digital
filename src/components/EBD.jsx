@@ -15,6 +15,7 @@ const emptyDraft = () => ({
   notes: '',
   lesson_date: '',
   attachment_url: '',
+  attachments: [], /* [{ url, kind: 'image'|'file'|'audio', name }] */
 })
 
 const EBD = () => {
@@ -23,6 +24,7 @@ const EBD = () => {
   const [members, setMembers] = useState([]) /* id, name (chamada) */
   const [attendance, setAttendance] = useState({}) /* lesson_id -> {member_id: bool} */
   const [openLesson, setOpenLesson] = useState(null) /* lesson_id com lista de presença aberta */
+  const [memberQuery, setMemberQuery] = useState('') /* busca na chamada */
   const [loading, setLoading] = useState(true)
   const [isLeader, setIsLeader] = useState(false)
   const [draft, setDraft] = useState(emptyDraft())
@@ -118,6 +120,7 @@ const EBD = () => {
       notes: draft.notes.trim(),
       lesson_date: draft.lesson_date || null,
       attachment_url: draft.attachment_url || null,
+      attachments: draft.attachments || [],
     }
     const { error } = editId
       ? await supabase.from('ebd_lessons').update(payload).eq('id', editId)
@@ -202,8 +205,14 @@ const EBD = () => {
   const presentCount = (lesson) =>
     Object.values(attendance[lesson.id] || {}).filter(Boolean).length
 
-  /* Anexo da aula (imagem/documento) → bucket imagens-evento/pasta ebd */
-  const uploadAttachment = async (e) => {
+  /* Anexos da aula: imagem, arquivo ou áudio → bucket imagens-evento/pasta ebd */
+  const KIND_ACCEPT = {
+    image: 'image/*',
+    file: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip',
+    audio: 'audio/*',
+  }
+
+  const uploadAttachment = async (e, kind) => {
     const file = e.target.files?.[0]
     if (!file) return
     setError('')
@@ -215,7 +224,7 @@ const EBD = () => {
 
       const { data, error } = await supabase.storage
         .from('imagens-evento')
-        .upload(`ebd/${Date.now()}_${file.name}`, file, {
+        .upload(`ebd/${Date.now()}_${kind}_${file.name}`, file, {
           cacheControl: '3600',
           upsert: false,
         })
@@ -225,8 +234,14 @@ const EBD = () => {
         .from('imagens-evento')
         .getPublicUrl(data.path)
 
-      setDraft((d) => ({ ...d, attachment_url: pub.publicUrl }))
-      setOk('Anexo enviado. Salve a aula pra ficar salvo nele.')
+      setDraft((d) => ({
+        ...d,
+        attachments: [
+          ...(d.attachments || []),
+          { url: pub.publicUrl, kind, name: file.name },
+        ],
+      }))
+      setOk(`${kind === 'image' ? 'Imagem' : kind === 'audio' ? 'Áudio' : 'Arquivo'} enviado. Salve a aula pra ficar salvo nele.`)
     } catch (err) {
       const msg = err?.message || String(err)
       setError(
@@ -240,9 +255,15 @@ const EBD = () => {
     }
   }
 
-  const removeAttachment = () => {
-    setDraft((d) => ({ ...d, attachment_url: '' }))
+  const removeAttachment = (idx) => {
+    setDraft((d) => ({
+      ...d,
+      attachments: (d.attachments || []).filter((_, i) => i !== idx),
+    }))
   }
+
+  const isImageUrl = (url) => /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url)
+  const isAudioUrl = (url) => /\.(mp3|wav|ogg|m4a|aac|flac)(\?|$)/i.test(url)
 
   const startEdit = (lesson) => {
     setEditId(lesson.id)
@@ -254,6 +275,11 @@ const EBD = () => {
       notes: lesson.notes || '',
       lesson_date: lesson.lesson_date || '',
       attachment_url: lesson.attachment_url || '',
+      attachments: lesson.attachments && lesson.attachments.length
+        ? lesson.attachments
+        : lesson.attachment_url
+          ? [{ url: lesson.attachment_url, kind: 'file', name: 'anexo' }]
+          : [],
     })
     setError('')
     setOk('')
@@ -400,52 +426,80 @@ const EBD = () => {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="ebd-attachment">Anexo (imagem ou documento)</label>
+                  <label>Anexos — imagem, arquivo ou áudio</label>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <label
-                      className="btn btn-ghost btn-small"
-                      style={{ cursor: 'pointer', margin: 0 }}
-                    >
-                      {uploading ? 'Enviando...' : 'Escolher arquivo'}
+                    <label className="btn btn-ghost btn-small" style={{ cursor: 'pointer', margin: 0 }}>
+                      {uploading ? 'Enviando...' : 'Enviar imagem'}
                       <input
-                        id="ebd-attachment"
                         type="file"
-                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                        accept={KIND_ACCEPT.image}
                         style={{ display: 'none' }}
                         disabled={uploading}
-                        onChange={uploadAttachment}
+                        onChange={(e) => uploadAttachment(e, 'image')}
                       />
                     </label>
-                    {draft.attachment_url && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        onClick={removeAttachment}
-                      >
-                        Remover anexo
-                      </button>
-                    )}
+                    <label className="btn btn-ghost btn-small" style={{ cursor: 'pointer', margin: 0 }}>
+                      {uploading ? 'Enviando...' : 'Enviar arquivo'}
+                      <input
+                        type="file"
+                        accept={KIND_ACCEPT.file}
+                        style={{ display: 'none' }}
+                        disabled={uploading}
+                        onChange={(e) => uploadAttachment(e, 'file')}
+                      />
+                    </label>
+                    <label className="btn btn-ghost btn-small" style={{ cursor: 'pointer', margin: 0 }}>
+                      {uploading ? 'Enviando...' : 'Enviar áudio'}
+                      <input
+                        type="file"
+                        accept={KIND_ACCEPT.audio}
+                        style={{ display: 'none' }}
+                        disabled={uploading}
+                        onChange={(e) => uploadAttachment(e, 'audio')}
+                      />
+                    </label>
                   </div>
-                  {draft.attachment_url && (
-                    <div style={{ marginTop: 8 }}>
-                      {/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(draft.attachment_url) ? (
-                        <img
-                          src={draft.attachment_url}
-                          alt="Prévia do anexo"
+
+                  {(draft.attachments || []).length > 0 && (
+                    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {draft.attachments.map((a, idx) => (
+                        <div
+                          key={`${a.url}-${idx}`}
                           style={{
-                            maxWidth: '100%',
-                            maxHeight: 180,
-                            borderRadius: 8,
                             border: '1px solid #ececec',
-                            display: 'block',
+                            borderRadius: 8,
+                            padding: 8,
+                            background: '#fafbfc',
                           }}
-                          onError={(e) => { e.currentTarget.style.display = 'none' }}
-                        />
-                      ) : (
-                        <a href={draft.attachment_url} target="_blank" rel="noopener noreferrer">
-                          Abrir anexo enviado
-                        </a>
-                      )}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                            <span style={{ fontSize: 12, color: '#555', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {a.kind === 'image' ? '📷' : a.kind === 'audio' ? '🎧' : '📄'} {a.name || 'anexo'}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-small"
+                              onClick={() => removeAttachment(idx)}
+                            >
+                              Remover
+                            </button>
+                          </div>
+                          {a.kind === 'image' || isImageUrl(a.url) ? (
+                            <img
+                              src={a.url}
+                              alt={a.name || 'anexo'}
+                              style={{ maxWidth: '100%', maxHeight: 180, borderRadius: 6, display: 'block' }}
+                              onError={(e) => { e.currentTarget.style.display = 'none' }}
+                            />
+                          ) : a.kind === 'audio' || isAudioUrl(a.url) ? (
+                            <audio src={a.url} controls style={{ width: '100%' }} />
+                          ) : (
+                            <a href={a.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
+                              Abrir {a.name || 'arquivo'}
+                            </a>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -502,33 +556,39 @@ const EBD = () => {
                         <p className="item-desc" style={{ margin: '6px 0 0' }}>{lesson.notes}</p>
                       )}
 
-                      {lesson?.attachment_url && (
-                        <div style={{ marginTop: 8 }}>
-                          {/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(lesson.attachment_url) ? (
-                            <img
-                              src={lesson.attachment_url}
-                              alt={`Anexo da aula ${number}`}
-                              style={{
-                                maxWidth: '100%',
-                                maxHeight: 160,
-                                borderRadius: 8,
-                                border: '1px solid #ececec',
-                                display: 'block',
-                              }}
-                              onError={(e) => { e.currentTarget.style.display = 'none' }}
-                            />
-                          ) : (
-                            <a
-                              href={lesson.attachment_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{ fontSize: 13 }}
-                            >
+                      {(lesson.attachments || []).length > 0 || lesson?.attachment_url ? (
+                        <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {(lesson.attachments || []).map((a, idx) => (
+                            <div key={`${a.url}-${idx}`}>
+                              {a.kind === 'image' || isImageUrl(a.url) ? (
+                                <img
+                                  src={a.url}
+                                  alt={a.name || `Anexo da aula ${number}`}
+                                  style={{
+                                    maxWidth: '100%',
+                                    maxHeight: 160,
+                                    borderRadius: 8,
+                                    border: '1px solid #ececec',
+                                    display: 'block',
+                                  }}
+                                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                                />
+                              ) : a.kind === 'audio' || isAudioUrl(a.url) ? (
+                                <audio src={a.url} controls style={{ width: '100%' }} />
+                              ) : (
+                                <a href={a.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
+                                  {a.name || `Ver anexo da aula ${number}`}
+                                </a>
+                              )}
+                            </div>
+                          ))}
+                          {!lesson.attachments?.length && lesson.attachment_url && (
+                            <a href={lesson.attachment_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
                               Ver anexo da aula {number}
                             </a>
                           )}
                         </div>
-                      )}
+                      ) : null}
 
                       {isLeader && (
                         <div className="item-actions">
@@ -582,13 +642,35 @@ const EBD = () => {
                           }}
                         >
                           <div style={{ fontSize: 12, fontWeight: 700, color: '#173541', marginBottom: 8 }}>
-                            Toca no nome para marcar presença
+                            Escolha o membro e marque presença
                           </div>
                           {members.length === 0 ? (
                             <span style={{ fontSize: 12, color: '#999' }}>Nenhum membro cadastrado.</span>
                           ) : (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                              {members.map((m) => {
+                            <>
+                              <input
+                                type="search"
+                                placeholder="Buscar membro pelo nome..."
+                                value={memberQuery}
+                                onChange={(e) => setMemberQuery(e.target.value)}
+                                style={{
+                                  width: '100%',
+                                  maxWidth: 260,
+                                  padding: '6px 10px',
+                                  borderRadius: 8,
+                                  border: '1px solid #d5dce3',
+                                  fontSize: 13,
+                                  marginBottom: 8,
+                                }}
+                              />
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                {members
+                                  .filter((m) =>
+                                    (m.name || '')
+                                      .toLowerCase()
+                                      .includes(memberQuery.trim().toLowerCase())
+                                  )
+                                  .map((m) => {
                                 const present = !!attendance[lesson.id]?.[m.id]
                                 return (
                                   <button
@@ -611,7 +693,8 @@ const EBD = () => {
                                   </button>
                                 )
                               })}
-                            </div>
+                              </div>
+                            </>
                           )}
                         </div>
                       )}

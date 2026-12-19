@@ -5,7 +5,8 @@ import { Icon } from './Icon'
 
 /* ===== EBD — Escola Bíblica Dominical ===== */
 
-const LEADER_ROLES = ['admin', 'pastor', 'presbitero', 'diakono', 'lider_celula']
+/* Gestão da EBD (cadastrar, editar, marcar realizada, presença): só admin */
+const LEADER_ROLES = ['admin']
 
 const emptyDraft = () => ({
   lesson_number: '',
@@ -104,7 +105,7 @@ const EBD = () => {
     setError('')
     setOk('')
     if (!isLeader) {
-      setError('Apenas líderes cadastram aulas.')
+      setError('Apenas o admin cadastra aulas.')
       return
     }
     const num = Number(draft.lesson_number)

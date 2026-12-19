@@ -126,6 +126,13 @@ const paths = {
       <path d="M18 6L6 18M6 6l12 12" />
     </>
   ),
+  gift: (
+    <>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" />
+      <path d="M12 8s-1.5-4-4-4a2.5 2.5 0 0 0 0 5M12 8s1.5-4 4-4a2.5 2.5 0 0 1 0 5" />
+    </>
+  ),
 }
 
 export const Icon = ({ name, ...props }) => (

@@ -26,10 +26,13 @@ const Home = () => {
   const [annDraft, setAnnDraft] = useState({ title: '', body: '' })
   const [showAnnForm, setShowAnnForm] = useState(false)
   const [playing, setPlaying] = useState(null)
+  const [zoomImg, setZoomImg] = useState(null) /* imagem do evento ampliada */
   const [feedError, setFeedError] = useState('')
   const [shareCopy, setShareCopy] = useState('')
   const [testMsg, setTestMsg] = useState('')
   const [verse, setVerse] = useState(null) /* versículo do dia */
+  const [widgets, setWidgets] = useState({}) /* widget_key -> bool (Home) */
+  const [banners, setBanners] = useState({}) /* section_key -> {image_url, link_url} */
 
   /* Teste de push local: mostra notificação igual o push real */
   const testPush = async () => {
@@ -94,7 +97,10 @@ const Home = () => {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') setPlaying(null)
+      if (e.key === 'Escape') {
+        setPlaying(null)
+        setZoomImg(null)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -137,6 +143,72 @@ const Home = () => {
       console.error('Error fetching feed:', e)
     }
   }
+
+  /* Badges da Home (Painel de Controle → "Badges da Home").
+     Tabela ausente/erro = tudo visível (fallback seguro). */
+  const loadWidgets = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('home_widgets')
+        .select('widget_key, visible')
+      if (!error && data) {
+        const map = {}
+        data.forEach((r) => { map[r.widget_key] = r.visible })
+        setWidgets(map)
+      }
+    } catch (e) {
+      console.error('Error fetching home widgets:', e)
+    }
+
+    /* Banners de chamada (Painel Admin → "Banners da Home") */
+    try {
+      const { data, error } = await supabase
+        .from('home_banners')
+        .select('section_key, image_url, link_url, active')
+        .eq('active', true)
+      if (!error && data) {
+        const map = {}
+        data.forEach((r) => { if (r.image_url) map[r.section_key] = r })
+        setBanners(map)
+      }
+    } catch (e) {
+      console.error('Error fetching home banners:', e)
+    }
+  }
+
+  /* true salvo = visível; ausente = visível */
+  const show = (key) => widgets[key] !== false
+
+  /* Banner de chamada no topo da seção (ex.: doações) */
+  const renderBanner = (key) => {
+    const b = banners[key]
+    if (!b?.image_url) return null
+    const img = (
+      <img
+        src={b.image_url}
+        alt=""
+        loading="lazy"
+        style={{
+          display: 'block',
+          width: '100%',
+          borderRadius: 10,
+          marginBottom: 12,
+          border: '1px solid #ececec',
+        }}
+      />
+    )
+    return b.link_url ? (
+      <a href={b.link_url} target="_blank" rel="noopener noreferrer">
+        {img}
+      </a>
+    ) : img
+  }
+
+  useEffect(() => {
+    loadWidgets()
+    window.addEventListener('focus', loadWidgets)
+    return () => window.removeEventListener('focus', loadWidgets)
+  }, [])
 
   const addAnn = async (e) => {
     e.preventDefault()
@@ -255,7 +327,9 @@ const Home = () => {
         )}
 
         {/* ===== VÍDEOS DE CULTO (estilo YouTube) ===== */}
+        {show('videos') && (
         <section className="feed-section" aria-label="Vídeos de culto">
+          {renderBanner('videos')}
           <div className="feed-head">
             <h3 className="feed-title">Vídeos de Culto</h3>
             <button type="button" className="btn-link" onClick={() => navigate('/cults')}>
@@ -305,9 +379,12 @@ const Home = () => {
             </div>
           )}
         </section>
+        )}
 
       {/* ===== VERSÍCULO DO DIA (embaixo dos vídeos) ===== */}
-      {verse && (
+      {show('versiculos') && verse && (
+        <>
+        {renderBanner('versiculos')}
         <div
           style={{
             background: '#173541',
@@ -365,10 +442,13 @@ const Home = () => {
             </button>
           )}
         </div>
+        </>
       )}
 
       {/* ===== EVENTOS ===== */}
+        {show('eventos') && (
         <section className="feed-section" aria-label="Eventos">
+          {renderBanner('eventos')}
           <div className="feed-head">
             <h3 className="feed-title">Eventos</h3>
             <button type="button" className="btn-link" onClick={() => navigate('/events')}>
@@ -398,18 +478,22 @@ const Home = () => {
                 return (
                   <article className="item" key={ev.id}>
                     <div className="item-head" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid #ececec' }}>
-                      <div style={{ width: 32, height: 32, borderRadius: 6, background: '#0e2f57', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12 }}>
+                      <div style={ev.banner_ratio === '9:16'
+                      ? { flex: '0 0 25%', maxWidth: 136, minWidth: 80, aspectRatio: '9 / 16', borderRadius: 8, background: '#0e2f57', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12, overflow: 'hidden' }
+                      : { flex: '0 0 42%', maxWidth: 220, minWidth: 120, aspectRatio: '16 / 9', borderRadius: 8, background: '#0e2f57', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12, overflow: 'hidden' }}>
                         {hasBanner ? (
                           <img
                             src={ev.banner_url}
                             alt={ev.title}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in' }}
+                            onClick={() => setZoomImg(ev.banner_url)}
                           />
                         ) : hasVideo ? (
                           <img
                             src={`https://img.youtube.com/vi/${ytId(ev.video_url)}/hqdefault.jpg`}
                             alt={ev.title}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in' }}
+                            onClick={() => setZoomImg(`https://img.youtube.com/vi/${ytId(ev.video_url)}/hqdefault.jpg`)}
                           />
                         ) : (
                           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -456,15 +540,32 @@ const Home = () => {
                       </span>
                       {ev.location && <span>Local: {ev.location}</span>}
                     </div>
+                    {ev.location && (
+                      <div className="item-actions">
+                        <a
+                          className="btn btn-ghost btn-small btn-map"
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(ev.location)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Abrir rota até ${ev.location} no Google Maps`}
+                        >
+                          <Icon name="mapPin" />
+                          Rota no Maps
+                        </a>
+                      </div>
+                    )}
                   </article>
                 )
               })}
             </div>
           )}
         </section>
+        )}
 
         {/* ===== INFORMATIVOS ===== */}
+        {show('informativos') && (
         <section className="feed-section" aria-label="Informativos">
+          {renderBanner('informativos')}
           <div className="feed-head">
             <h3 className="feed-title">Informativos</h3>
           </div>
@@ -534,6 +635,41 @@ const Home = () => {
             </div>
           )}
         </section>
+        )}
+
+        {/* ===== DOAÇÕES ===== */}
+        {show('doacoes') && (
+        <section className="feed-section" aria-label="Doações">
+          {renderBanner('doacoes')}
+          <div className="feed-head">
+            <h3 className="feed-title">Doações</h3>
+            <button type="button" className="btn-link" onClick={() => navigate('/donations')}>
+              Ver todas
+            </button>
+          </div>
+          <div className="list">
+            <article className="item">
+              <div className="item-head">
+                <h4 className="item-title">Precisamos da sua ajuda</h4>
+                <span className="badge badge-green">Aberto</span>
+              </div>
+              <p className="item-desc">
+                Doe produtos, medicamentos e itens para quem precisa. Veja o que já foi
+                doado e fale com o doador pelo WhatsApp.
+              </p>
+              <div className="item-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  onClick={() => navigate('/donations')}
+                >
+                  Ver doações
+                </button>
+              </div>
+            </article>
+          </div>
+        </section>
+        )}
       </main>
 
       {/* ===== MODAL DE VÍDEO ===== */}
@@ -563,6 +699,33 @@ const Home = () => {
                 title={playing.title}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== MODAL DE IMAGEM (zoom ao toque) ===== */}
+      {zoomImg && (
+        <div
+          className="modal-overlay"
+          onClick={() => setZoomImg(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Imagem ampliada"
+        >
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-bar">
+              <span className="modal-title">Imagem do evento</span>
+              <button type="button" className="modal-close" onClick={() => setZoomImg(null)}>
+                Fechar
+              </button>
+            </div>
+            <div style={{ padding: 12, textAlign: 'center', background: '#fff' }}>
+              <img
+                src={zoomImg}
+                alt="Imagem do evento ampliada"
+                style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
               />
             </div>
           </div>

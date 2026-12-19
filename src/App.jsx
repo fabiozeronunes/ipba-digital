@@ -17,6 +17,7 @@ import PrayerRequests from './components/PrayerRequests'
 import Studies from './components/Studies'
 import VerseOfDay from './components/VerseOfDay'
 import BottomNav from './components/BottomNav'
+import Donations from './components/Donations'
 
 /* Telas logadas: conteúdo + menu inferior fixo em todas */
 function AppLayout() {
@@ -42,8 +43,9 @@ function App() {
         <Route path="/auth/callback" element={<></>} />
         <Route element={<AppLayout />}>
           <Route path="/home" element={<Home />} />
+          <Route path="/donations" element={<Donations />} />
          
- <Route path="/cults" element={<WorshipServices />} />
+          <Route path="/cults" element={<WorshipServices />} />
           <Route path="/admin/cults" element={<WorshipServices adminView />} />
           <Route path="/prayer" element={<PrayerRequests />} />
           <Route path="/admin/prayer" element={<PrayerRequests adminView />} />

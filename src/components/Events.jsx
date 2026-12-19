@@ -6,7 +6,7 @@ import { Icon } from './Icon'
 const emptyDraft = {
   title: '', event_date: '',
   cep: '', rua: '', numero: '', bairro: '', cidade: '', estado: '',
-  description: '', banner_url: '',
+  description: '', banner_url: '', banner_ratio: '16:9',
 }
 
 /* Erros do PostgREST em português amigável */
@@ -138,6 +138,7 @@ const Events = ({ adminView = false }) => {
       estado: draft.estado || null,
       description: draft.description || null,
       banner_url: draft.banner_url || null,
+      banner_ratio: draft.banner_ratio === '9:16' ? '9:16' : '16:9',
     }
 
     const { error } = editId
@@ -171,6 +172,7 @@ const Events = ({ adminView = false }) => {
       /* evento antigo só tem o endereço montado: reaproveita como rua */
       description: ev.description || '',
       banner_url: ev.banner_url || '',
+      banner_ratio: ev.banner_ratio === '9:16' ? '9:16' : '16:9',
       ...(ev.rua || ev.bairro || ev.cidade
         ? {}
         : { rua: ev.location || '' }),
@@ -191,13 +193,18 @@ const Events = ({ adminView = false }) => {
     }
   }
 
-  /* Upload de banner para o Supabase Storage via Edge Function */
+  /* Upload de banner direto no Storage — mesmo fluxo das Doações */
   const uploadBanner = async () => {
     setUploadInProgress(true)
+    setError('')
 
     try {
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user) return setUploadInProgress(false)
+      if (!user) {
+        setError('Faça login para enviar a imagem.')
+        setUploadInProgress(false)
+        return
+      }
 
       // Abrir seletor de arquivo
       const fileInput = document.createElement('input')
@@ -209,41 +216,33 @@ const Events = ({ adminView = false }) => {
         const file = e.target.files?.[0]
         if (!file) return setUploadInProgress(false)
 
-        setUploadProgress(0)
-        const formData = new FormData()
-        formData.append('file', file)
+        try {
+          setUploadProgress(0)
+          const { data, error } = await supabase.storage
+            .from('imagens-evento')
+            .upload(`event-banners/${Date.now()}_${file.name}`, file, {
+              cacheControl: '3600',
+              upsert: false,
+            })
+          if (error) throw error
 
-        // Edge Function URL
-        const fnUrl = `${supabaseUrl}/functions/v1/upload-image`
+          const { data: pub } = supabase.storage
+            .from('imagens-evento')
+            .getPublicUrl(data.path)
 
-        // Fetch direto para a Edge Function
-        const res = await fetch(fnUrl, {
-          method: 'POST',
-          body: formData,
-          headers: {
-            'apikey': supabaseAnonKey,
-            'Authorization': `Bearer ${supabaseAnonKey}`
-          }
-        })
-
-        const result = await res.json()
-
-        if (res.ok && result?.url) {
-          setDraft((d) => ({
-            ...d,
-            banner_url: result.url,
-          }))
+          setDraft((d) => ({ ...d, banner_url: pub.publicUrl }))
           setUploadProgress(100)
-          setTimeout(() => setUploadInProgress(false), 500)
-        } else {
-          console.error('Upload error:', result)
-          setError('Erro no upload da imagem. Verifique os logs.')
-          setUploadInProgress(false)
+        } catch (err) {
+          console.error('Erro no upload de banner:', err)
+          const msg = err?.message || String(err)
+          setError(`Erro no upload da imagem: ${msg}`)
+        } finally {
+          setTimeout(() => setUploadInProgress(false), 400)
         }
       }
     } catch (err) {
-      console.error('Erro no upload de banner:', err)
-      setError('Erro ao fazer upload da imagem.')
+      console.error('Erro ao fazer upload de banner:', err)
+      setError(`Erro ao fazer upload da imagem: ${err?.message || err}`)
       setUploadInProgress(false)
     }
   }
@@ -262,6 +261,9 @@ const Events = ({ adminView = false }) => {
             src={ev.banner_url}
             alt={`Banner: ${ev.title}`}
             loading="lazy"
+            style={ev.banner_ratio === '9:16'
+              ? { aspectRatio: '9 / 16', height: 300, width: 'auto', margin: '-14px auto 12px' }
+              : undefined}
             onError={() => setBrokenBanners((b) => ({ ...b, [ev.id]: true }))}
           />
         ) : (
@@ -491,16 +493,31 @@ const Events = ({ adminView = false }) => {
                 value={draft.banner_url}
                 onChange={(e) => setDraft({ ...draft, banner_url: e.target.value })}
               />
-              <small className="field-hint">Imagem 16:9 aparece no topo do card, igual vídeo da Home.</small>
-              <button
-                type="button"
-                id="upload-banner-btn"
-                className="btn btn-ghost btn-small"
-                style={{ marginLeft: 8, padding: '6px 12px' }}
-                onClick={uploadBanner}
-              >
-                Upload
-              </button>
+              <small className="field-hint">
+                Escolha o formato: 16:9 (paisagem) ou 9:16 (retrato). A imagem é
+                ajustada nesse formato nos cards da tela Eventos e da Home.
+              </small>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                <label htmlFor="ev-ratio" style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>
+                  Formato
+                </label>
+                <select
+                  id="ev-ratio"
+                  value={draft.banner_ratio}
+                  onChange={(e) => setDraft({ ...draft, banner_ratio: e.target.value })}
+                >
+                  <option value="16:9">16:9 — paisagem</option>
+                  <option value="9:16">9:16 — retrato</option>
+                </select>
+                <button
+                  type="button"
+                  id="upload-banner-btn"
+                  className="btn btn-ghost btn-small"
+                  onClick={uploadBanner}
+                >
+                  Escolher arquivo
+                </button>
+              </div>
             </div>
 
             {draft.banner_url && (
@@ -508,6 +525,9 @@ const Events = ({ adminView = false }) => {
                 className="event-banner event-banner--preview"
                 src={draft.banner_url}
                 alt="Prévia do banner"
+                style={draft.banner_ratio === '9:16'
+                  ? { aspectRatio: '9 / 16', width: '55%', margin: '0 auto 12px' }
+                  : undefined}
                 onError={(e) => { e.currentTarget.style.display = 'none' }}
               />
             )}

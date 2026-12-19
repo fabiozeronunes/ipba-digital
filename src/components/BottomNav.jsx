@@ -7,18 +7,19 @@ import { Icon } from './Icon'
 
 const ALL_ROLES = ['admin', 'pastor', 'presbitero', 'diakono', 'lider_celula', 'membro', 'visitante']
 
-const navItems = [
+export const navItems = [
   { key: 'home', path: '/home', icon: 'home', label: 'Home', requires: ALL_ROLES },
+  { key: 'donations', path: '/donations', icon: 'gift', label: 'Doações', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'lider_celula', 'membro', 'visitante'] },
+  { key: 'announcements', path: '/announcements', icon: 'megaphone', label: 'Informativos', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'lider_celula', 'membro', 'visitante'] },
   { key: 'services', path: '/cults', icon: 'calendar', label: 'Cultos', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'membro', 'visitante'] },
   { key: 'cells', path: '/cells', icon: 'grid', label: 'Células', requires: ALL_ROLES },
   { key: 'events', path: '/events', icon: 'event', label: 'Eventos', requires: ALL_ROLES },
   { key: 'studies', path: '/studies', icon: 'cross', label: 'Estudos', requires: ALL_ROLES },
   { key: 'contributions', path: '/contributions', icon: 'money', label: 'Dízimos', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'membro'] },
   { key: 'admin', path: '/admin', icon: 'crown', label: 'Painel Admin', requires: ['admin'] },
-  { key: 'announcements', path: '/announcements', icon: 'megaphone', label: 'Informativos', requires: ['admin', 'pastor', 'presbitero', 'diakono', 'lider_celula', 'membro', 'visitante'] },
 ]
 
-const BottomNav = () => {
+const BottomNav = ({showNotificationBanner}) => {
   const navigate = useNavigate()
   const location = useLocation()
   const scrollerRef = useRef(null)
@@ -29,6 +30,41 @@ const BottomNav = () => {
   /* null = carregando; 'none' = sem login */
   const [role, setRole] = useState(null)
   const [perms, setPerms] = useState(null)
+  const [visibility, setVisibility] = useState({}) /* screen_key -> bool */
+  const [newAnn, setNewAnn] = useState(false) /* informativo novo não visto */
+  const latestAnnRef = useRef(null)
+
+  /* Informativo novo? Compara o mais recente com o último visto (localStorage).
+     Sem registro anterior: assume visto (evita pulsar lista antiga na 1ª visita). */
+  const checkNewAnnouncements = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('announcements')
+        .select('id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(1)
+      if (error || !data || data.length === 0) {
+        setNewAnn(false)
+        return
+      }
+      latestAnnRef.current = data[0].id
+      /* Já está na tela de Informativos → marca como visto na hora */
+      if (window.location.pathname === '/announcements') {
+        localStorage.setItem('ipba_last_ann_seen', data[0].id)
+        setNewAnn(false)
+        return
+      }
+      const seen = localStorage.getItem('ipba_last_ann_seen')
+      if (!seen) {
+        localStorage.setItem('ipba_last_ann_seen', data[0].id)
+        setNewAnn(false)
+        return
+      }
+      setNewAnn(seen !== data[0].id)
+    } catch (e) {
+      console.error('Error checking new announcements:', e)
+    }
+  }
 
   useEffect(() => {
     const load = async () => {
@@ -52,6 +88,46 @@ const BottomNav = () => {
     load()
   }, [])
 
+  /* Telas visíveis (Painel de Controle); tabela ausente = tudo visível.
+     Re-fetch ao focar a janela: admin habilitou, membro volta à aba → menu atualiza. */
+  const loadVisibility = async () => {
+    try {
+      const { data: rows, error } = await supabase
+        .from('screen_visibility')
+        .select('screen_key, visible')
+      if (!error && rows) {
+        const map = {}
+        rows.forEach((r) => { map[r.screen_key] = r.visible })
+        setVisibility(map)
+      }
+    } catch (e) {
+      console.error('Error fetching screen visibility:', e)
+    }
+  }
+
+  useEffect(() => {
+    loadVisibility()
+    checkNewAnnouncements()
+    window.addEventListener('focus', loadVisibility)
+    window.addEventListener('focus', checkNewAnnouncements)
+    return () => {
+      window.removeEventListener('focus', loadVisibility)
+      window.removeEventListener('focus', checkNewAnnouncements)
+    }
+  }, [])
+
+  /* Entrou na tela de Informativos → para de pulsar; saiu → re-checa */
+  useEffect(() => {
+    if (location.pathname === '/announcements') {
+      if (latestAnnRef.current) {
+        localStorage.setItem('ipba_last_ann_seen', latestAnnRef.current)
+      }
+      setNewAnn(false)
+    } else {
+      checkNewAnnouncements()
+    }
+  }, [location.pathname])
+
   const isAllowed = (item) => {
     if (item.key === 'home') return true
     if (item.key === 'admin') return role === 'admin'
@@ -60,7 +136,12 @@ const BottomNav = () => {
   }
 
   const items = role && role !== 'none'
-    ? navItems.filter((item) => item.key !== 'home' && isAllowed(item))
+    ? navItems.filter((item) => {
+        if (item.key === 'home') return false
+        /* Admin sempre vê tudo; demais seguem o toggle do Painel */
+        if (role !== 'admin' && visibility[item.key] === false) return false
+        return isAllowed(item)
+      })
     : []
 
   /* Tela ativa sempre visível no meio do menu */
@@ -161,6 +242,10 @@ const BottomNav = () => {
               >
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
+                {((showNotificationBanner && (item.key === 'announcements' || item.key === 'donations'))
+                  || (item.key === 'announcements' && newAnn)) && (
+                  <span className="pulse-badge" />
+                )}
               </button>
             ))}
           </div>

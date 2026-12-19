@@ -33,6 +33,10 @@ const emptyMember = {
   password: '',
   cellphone: '',
   function_role: 'membro',
+  birth_date: '',
+  member_since: '',
+  ministry: '',
+  cargo: '',
   cep: '',
   rua: '',
   numero: '',
@@ -109,6 +113,13 @@ const Members = () => {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
 
+  /* Ministérios e cadastro auxiliar */
+  const [ministries, setMinistries] = useState([])
+  const [cargos, setCargos] = useState([])
+  const [lookupErr, setLookupErr] = useState('')
+  const [minName, setMinName] = useState('')
+  const [cargoName, setCargoName] = useState('')
+
   /* Edição */
   const [editId, setEditId] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -119,6 +130,7 @@ const Members = () => {
 
   useEffect(() => {
     fetchMembers()
+    fetchLookups()
     const loadMe = async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser()
@@ -148,6 +160,59 @@ const Members = () => {
       setError('Erro ao carregar membros. Verifique a conexão.')
       setLoading(false)
     }
+  }
+
+  /* --- Ministérios e cargos (alimentam os selects do form) --- */
+  const fetchLookups = async () => {
+    const [mi, ca] = await Promise.all([
+      supabase.from('ministries').select('id, name').order('name'),
+      supabase.from('cargos').select('id, name').order('name'),
+    ])
+    const e = mi.error || ca.error
+    if (e) {
+      setLookupErr(
+        e.code === '42P01' || /ministries|cargos/.test(e.message || '')
+          ? 'Rode CRIAR_MEMBER_MINISTRY_CARGO.sql no Supabase.'
+          : e.message
+      )
+      return
+    }
+    setMinistries(mi.data || [])
+    setCargos(ca.data || [])
+  }
+
+  const addMinistry = async (e) => {
+    e.preventDefault()
+    setLookupErr('')
+    const name = minName.trim()
+    if (!name) return
+    const { error } = await supabase.from('ministries').insert([{ name }])
+    if (error) setLookupErr(error.message)
+    else {
+      setMinName('')
+      fetchLookups()
+    }
+  }
+
+  const addCargo = async (e) => {
+    e.preventDefault()
+    setLookupErr('')
+    const name = cargoName.trim()
+    if (!name) return
+    const { error } = await supabase.from('cargos').insert([{ name }])
+    if (error) setLookupErr(error.message)
+    else {
+      setCargoName('')
+      fetchLookups()
+    }
+  }
+
+  const removeLookup = async (table, item) => {
+    if (!window.confirm(`Excluir "${item.name}"?`)) return
+    setLookupErr('')
+    const { error } = await supabase.from(table).delete().eq('id', item.id)
+    if (error) setLookupErr(error.message)
+    else fetchLookups()
   }
 
   /* --- CEP --- */
@@ -190,55 +255,76 @@ const Members = () => {
     }
 
     try {
-      /* 1) Cria conta de acesso no Supabase Auth */
-      const { data: { session: prevSession } } = await supabase.auth.getSession()
-
-      const { data: signed, error: signError } = await supabase.auth.signUp({
-        email: newMember.email.trim(),
-        password,
-        options: {
-          data: {
-            function_role: newMember.function_role,
-            name: newMember.name,
-          },
+      /* 1) Cria conta de acesso SEM confirmação de email (API admin) */
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/create-member', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`,
         },
+        body: JSON.stringify({
+          email: newMember.email.trim(),
+          password,
+          function_role: newMember.function_role,
+          name: newMember.name,
+        }),
       })
-
-      if (signError) {
-        setError(
-          /already|registered/i.test(signError.message)
-            ? 'Este email já possui conta de acesso.'
-            : signError.message
-        )
-        return
+      const result = await res.json().catch(() => ({}))
+      let linkedExisting = false
+      if (!res.ok) {
+        if (res.status === 409) {
+          /* Conta Auth já existe (ex.: tentativa anterior que falhou antes
+             do insert em members) → vincula o cadastro à conta existente */
+          const email = newMember.email.trim()
+          const { data: existing, error: selErr } = await supabase
+            .from('members')
+            .select('id')
+            .eq('email', email)
+            .maybeSingle()
+          if (selErr) {
+            setError('Falha ao verificar cadastro existente: ' + selErr.message)
+            return
+          }
+          if (existing) {
+            setError('Este email já está cadastrado no painel de membros.')
+            return
+          }
+          linkedExisting = true
+        } else {
+          setError(
+            [result.error, result.detail].filter(Boolean).join(' — ') ||
+            `Falha ao criar a conta de acesso (${res.status}).`
+          )
+          return
+        }
       }
 
-      /* Email já existia (Supabase não retorna erro por segurança) */
-      if (!signed.session && signed.user?.identities?.length === 0) {
-        setError('Este email já possui conta de acesso.')
-        return
-      }
-
-      /* 2) Devolve a sessão do líder logado (signUp pode ter trocado) */
-      if (signed.session && prevSession && signed.session.user.id !== prevSession.user.id) {
-        await supabase.auth.setSession({
-          access_token: prevSession.access_token,
-          refresh_token: prevSession.refresh_token,
-        })
-      }
-
-      /* 3) Cadastro na tabela members (senha fica só no Auth) */
+      /* 2) Cadastro na tabela members (senha fica só no Auth) */
       const { password: _pw, ...row } = newMember
       const { error } = await supabase
         .from('members')
-        .insert([{ ...row, email: newMember.email.trim(), status: 'ativo' }])
+        .insert([{
+          ...row,
+          email: newMember.email.trim(),
+          status: 'ativo',
+          birth_date: row.birth_date || null,
+          member_since: row.member_since || null,
+          ministry: row.ministry || null,
+          cargo: row.cargo || null,
+        }])
 
       if (error) {
-        setError('Conta criada, mas falha ao salvar o cadastro: ' + error.message)
+        setError(
+          (linkedExisting ? 'Conta já existia, mas falha ao salvar o cadastro: ' : 'Conta criada, mas falha ao salvar o cadastro: ') +
+          error.message
+        )
       } else {
         setNewMember({ ...emptyMember })
         setCepStatus('')
-        setOk('Membro adicionado. Conta de acesso criada — ele entra com email e senha.')
+        setOk(linkedExisting
+          ? 'Cadastro vinculado à conta de acesso existente — membro já pode entrar.'
+          : 'Membro adicionado. Conta liberada para login — sem confirmação de email.')
         fetchMembers()
       }
     } catch (err) {
@@ -259,6 +345,10 @@ const Members = () => {
       cellphone: m.cellphone || '',
       function_role: m.function_role || 'membro',
       status: m.status || 'ativo',
+      birth_date: m.birth_date || '',
+      member_since: m.member_since || '',
+      ministry: m.ministry || '',
+      cargo: m.cargo || '',
       permissions: m.permissions || defaultPerms(m.function_role || 'membro'),
       cep: m.cep || '',
       rua: m.rua || '',
@@ -290,6 +380,10 @@ const Members = () => {
           cellphone: draft.cellphone,
           function_role: draft.function_role,
           status: draft.status,
+          birth_date: draft.birth_date || null,
+          member_since: draft.member_since || null,
+          ministry: draft.ministry || null,
+          cargo: draft.cargo || null,
           permissions: draft.permissions,
           cep: draft.cep,
           rua: draft.rua,
@@ -446,6 +540,56 @@ const Members = () => {
             </select>
           </div>
 
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="m-birth">Data de Nascimento</label>
+              <input
+                id="m-birth"
+                type="date"
+                value={newMember.birth_date}
+                onChange={(e) => setNewMember({ ...newMember, birth_date: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="m-since">Membro desde</label>
+              <input
+                id="m-since"
+                type="date"
+                value={newMember.member_since}
+                onChange={(e) => setNewMember({ ...newMember, member_since: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="m-ministry">Ministério</label>
+              <select
+                id="m-ministry"
+                value={newMember.ministry}
+                onChange={(e) => setNewMember({ ...newMember, ministry: e.target.value })}
+              >
+                <option value="">Nenhum</option>
+                {ministries.map((m) => (
+                  <option key={m.id} value={m.name}>{m.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="m-cargo">Cargo</label>
+              <select
+                id="m-cargo"
+                value={newMember.cargo}
+                onChange={(e) => setNewMember({ ...newMember, cargo: e.target.value })}
+              >
+                <option value="">Nenhum</option>
+                {cargos.map((c) => (
+                  <option key={c.id} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           {/* ===== ENDEREÇO COM CEP ===== */}
           <div className="field">
             <label htmlFor="m-cep">CEP</label>
@@ -537,6 +681,110 @@ const Members = () => {
           <button type="submit" className="btn btn-block">Adicionar Membro</button>
         </form>
 
+        {/* ===== MINISTÉRIOS E CARGOS ===== */}
+        <div className="panel">
+          <div className="panel-title">Ministérios e Cargos</div>
+          <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666' }}>
+            O que você cadastrar aqui aparece nos campos "Ministério" e "Cargo" do
+            formulário de membros.
+          </p>
+          {lookupErr && <div className="form-alert" role="alert">{lookupErr}</div>}
+
+          <div className="field-row">
+            <form className="field" style={{ flex: 1 }} onSubmit={addMinistry}>
+              <label htmlFor="min-name">Novo ministério</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="min-name"
+                  type="text"
+                  placeholder="Ex.: Louvor, Ação Social..."
+                  value={minName}
+                  onChange={(e) => setMinName(e.target.value)}
+                  required
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <button type="submit" className="btn btn-small">Add</button>
+              </div>
+            </form>
+
+            <form className="field" style={{ flex: 1 }} onSubmit={addCargo}>
+              <label htmlFor="cargo-name">Novo cargo</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="cargo-name"
+                  type="text"
+                  placeholder="Ex.: Diácono, Presbítero..."
+                  value={cargoName}
+                  onChange={(e) => setCargoName(e.target.value)}
+                  required
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <button type="submit" className="btn btn-small">Add</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="field-row">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#666', marginBottom: 6 }}>
+                Ministérios ({ministries.length})
+              </div>
+              {ministries.length === 0 ? (
+                <small style={{ color: '#999' }}>Nenhum cadastrado.</small>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {ministries.map((m) => (
+                    <span
+                      key={m.id}
+                      className="badge badge-blue"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      {m.name}
+                      <button
+                        type="button"
+                        onClick={() => removeLookup('ministries', m)}
+                        aria-label={`Excluir ministério ${m.name}`}
+                        style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0, fontSize: 14, lineHeight: 1 }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#666', marginBottom: 6 }}>
+                Cargos ({cargos.length})
+              </div>
+              {cargos.length === 0 ? (
+                <small style={{ color: '#999' }}>Nenhum cadastrado.</small>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {cargos.map((c) => (
+                    <span
+                      key={c.id}
+                      className="badge badge-purple"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      {c.name}
+                      <button
+                        type="button"
+                        onClick={() => removeLookup('cargos', c)}
+                        aria-label={`Excluir cargo ${c.name}`}
+                        style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0, fontSize: 14, lineHeight: 1 }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
         <div className="panel">
           <div className="panel-title">Lista de Membros ({members.length})</div>
 
@@ -583,6 +831,14 @@ const Members = () => {
                       <span className="badge badge-blue">
                         {countPerms(member.permissions, member.function_role)} acessos
                       </span>
+                      {member.ministry && <span>Ministério: {member.ministry}</span>}
+                      {member.cargo && <span>Cargo: {member.cargo}</span>}
+                      {member.member_since && (
+                        <span>
+                          Membro desde{' '}
+                          {new Date(`${member.member_since}T00:00:00`).toLocaleDateString('pt-BR')}
+                        </span>
+                      )}
                     </div>
 
                     {isLeader && editId !== member.id && (
@@ -666,6 +922,56 @@ const Members = () => {
                               <option key={r} value={r}>{roleLabels[r]}</option>
                             ))}
                           </select>
+                        </div>
+
+                        <div className="field-row">
+                          <div className="field">
+                            <label htmlFor={`e-birth-${member.id}`}>Data de Nascimento</label>
+                            <input
+                              id={`e-birth-${member.id}`}
+                              type="date"
+                              value={draft.birth_date}
+                              onChange={(e) => setDraft({ ...draft, birth_date: e.target.value })}
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`e-since-${member.id}`}>Membro desde</label>
+                            <input
+                              id={`e-since-${member.id}`}
+                              type="date"
+                              value={draft.member_since}
+                              onChange={(e) => setDraft({ ...draft, member_since: e.target.value })}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="field-row">
+                          <div className="field">
+                            <label htmlFor={`e-ministry-${member.id}`}>Ministério</label>
+                            <select
+                              id={`e-ministry-${member.id}`}
+                              value={draft.ministry}
+                              onChange={(e) => setDraft({ ...draft, ministry: e.target.value })}
+                            >
+                              <option value="">Nenhum</option>
+                              {ministries.map((m) => (
+                                <option key={m.id} value={m.name}>{m.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`e-cargo-${member.id}`}>Cargo</label>
+                            <select
+                              id={`e-cargo-${member.id}`}
+                              value={draft.cargo}
+                              onChange={(e) => setDraft({ ...draft, cargo: e.target.value })}
+                            >
+                              <option value="">Nenhum</option>
+                              {cargos.map((c) => (
+                                <option key={c.id} value={c.name}>{c.name}</option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
 
                         {/* ===== ENDEREÇO ===== */}

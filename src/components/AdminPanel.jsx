@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../supabaseClient'
 import AppBar from './AppBar'
 import { Icon } from './Icon'
+import { navItems } from './BottomNav'
 
 /* Administração de todas as telas — clique no ícone e abre a tela */
 const tiles = [
@@ -13,14 +14,30 @@ const tiles = [
   { key: 'verses', icon: 'cross', label: 'Versículo', desc: 'Versículo do dia na Home', path: '/admin/verses' },
   { key: 'cells', icon: 'grid', label: 'Células', desc: 'Grupos e líderes', path: '/admin/cells' },
   { key: 'contributions', icon: 'money', label: 'Dízimos', desc: 'Ofertas e contribuições', path: '/contributions' },
+  { key: 'donations', icon: 'gift', label: 'Doações', desc: 'Produtos e categorias', path: '/donations' },
   { key: 'announcements', icon: 'megaphone', label: 'Informativos', desc: 'Publicar e enviar push', path: '/admin/announcements' },
   { key: 'profile', icon: 'user', label: 'Meu Perfil', desc: 'Dados, email e senha', path: '/profile' },
   { key: 'members', icon: 'users', label: 'Membros', desc: 'Cadastro e gerenciamento de membros', path: '/members' },
 ]
 
+/* Badges da Home — seção "Badges da Home" do painel */
+const homeWidgets = [
+  { key: 'videos', label: 'Vídeos de Culto' },
+  { key: 'versiculos', label: 'Versículo do dia' },
+  { key: 'eventos', label: 'Eventos' },
+  { key: 'informativos', label: 'Informativos' },
+  { key: 'doacoes', label: 'Doações' },
+]
+
 const AdminPanel = () => {
   const navigate = useNavigate()
   const [allowed, setAllowed] = useState(false)
+  const [vis, setVis] = useState({}) /* screen_key -> bool */
+  const [visMsg, setVisMsg] = useState('')
+  const [widgets, setWidgets] = useState({}) /* widget_key -> bool (Home) */
+  const [wMsg, setWMsg] = useState('')
+  const [banners, setBanners] = useState({}) /* section_key -> row */
+  const [bMsg, setBMsg] = useState('')
 
   useEffect(() => {
     const check = async () => {
@@ -33,6 +50,176 @@ const AdminPanel = () => {
     }
     check()
   }, [navigate])
+
+  /* Carrega toggles de telas visíveis */
+  useEffect(() => {
+    if (!allowed) return
+    const load = async () => {
+      const { data, error } = await supabase
+        .from('screen_visibility')
+        .select('screen_key, visible')
+      if (!error && data) {
+        const map = {}
+        data.forEach((r) => { map[r.screen_key] = r.visible })
+        setVis(map)
+      }
+
+      /* Badges da Home */
+      const wres = await supabase.from('home_widgets').select('widget_key, visible')
+      if (!wres.error && wres.data) {
+        const wmap = {}
+        wres.data.forEach((r) => { wmap[r.widget_key] = r.visible })
+        setWidgets(wmap)
+      }
+
+      /* Banners da Home */
+      const bres = await supabase
+        .from('home_banners')
+        .select('section_key, image_url, link_url, active')
+      if (!bres.error && bres.data) {
+        const bmap = {}
+        bres.data.forEach((r) => { bmap[r.section_key] = r })
+        setBanners(bmap)
+      }
+    }
+    load()
+  }, [allowed])
+
+  const toggleScreen = async (key, checked) => {
+    setVisMsg('')
+    const prev = vis[key]
+    setVis({ ...vis, [key]: checked })
+    const { error } = await supabase
+      .from('screen_visibility')
+      .upsert(
+        { screen_key: key, visible: checked, updated_at: new Date().toISOString() },
+        { onConflict: 'screen_key' }
+      )
+    if (error) {
+      setVis({ ...vis, [key]: prev })
+      setVisMsg(
+        error.code === '42P01' || (error.message || '').includes('screen_visibility')
+          ? 'Rode CRIAR_SCREEN_VISIBILITY.sql no Supabase.'
+          : `Erro: ${error.message}`
+      )
+      return
+    }
+    setVisMsg('Salvo.')
+  }
+
+  const toggleWidget = async (key, checked) => {
+    setWMsg('')
+    const prev = widgets[key]
+    setWidgets({ ...widgets, [key]: checked })
+    const { error } = await supabase
+      .from('home_widgets')
+      .upsert(
+        { widget_key: key, visible: checked, updated_at: new Date().toISOString() },
+        { onConflict: 'widget_key' }
+      )
+    if (error) {
+      setWidgets({ ...widgets, [key]: prev })
+      setWMsg(
+        error.code === '42P01' || (error.message || '').includes('home_widgets')
+          ? 'Rode CRIAR_HOME_WIDGETS.sql no Supabase.'
+          : `Erro: ${error.message}`
+      )
+      return
+    }
+    setWMsg('Salvo.')
+  }
+
+  /* ===== Banners da Home (imagem de chamada por seção) ===== */
+  const bannerErr = (msg) =>
+    (msg || '').includes('home_banners')
+      ? 'Tabela não existe. Rode CRIAR_HOME_BANNERS.sql no Supabase.'
+      : (msg || '').includes('row-level security') || (msg || '').includes('policy')
+        ? 'Permissão negada. Rode CRIAR_HOME_BANNERS.sql (tabela + policies + storage) no Supabase.'
+        : `Erro: ${msg}`
+
+  const uploadHomeBanner = async (key, file) => {
+    if (!file) return
+    setBMsg('')
+    try {
+      const { data, error } = await supabase.storage
+        .from('imagens-evento')
+        .upload(`home-banners/${Date.now()}_${file.name}`, file, {
+          cacheControl: 'max-age=31536000',
+          upsert: false,
+        })
+      if (error) throw error
+
+      const { data: pub } = supabase.storage
+        .from('imagens-evento')
+        .getPublicUrl(data.path)
+
+      const { error: upErr } = await supabase
+        .from('home_banners')
+        .upsert(
+          { section_key: key, image_url: pub.publicUrl, active: true, updated_at: new Date().toISOString() },
+          { onConflict: 'section_key' }
+        )
+      if (upErr) throw upErr
+
+      setBanners({
+        ...banners,
+        [key]: { ...(banners[key] || {}), section_key: key, image_url: pub.publicUrl, active: true },
+      })
+      setBMsg('Banner salvo.')
+    } catch (err) {
+      setBMsg(bannerErr(err?.message || String(err)))
+    }
+  }
+
+  const toggleHomeBanner = async (key, active) => {
+    setBMsg('')
+    const prev = banners[key]
+    setBanners({ ...banners, [key]: { ...(prev || { section_key: key }), section_key: key, active } })
+    const { error } = await supabase
+      .from('home_banners')
+      .upsert({ section_key: key, active, updated_at: new Date().toISOString() }, { onConflict: 'section_key' })
+    if (error) {
+      if (prev) setBanners({ ...banners, [key]: prev })
+      else setBanners((b) => { const c = { ...b }; delete c[key]; return c })
+      setBMsg(bannerErr(error.message))
+      return
+    }
+    setBMsg('Salvo.')
+  }
+
+  const saveHomeBannerLink = async (key, url) => {
+    const clean = (url || '').trim()
+    if (clean === (banners[key]?.link_url || '')) return
+    setBMsg('')
+    const { error } = await supabase
+      .from('home_banners')
+      .upsert({ section_key: key, link_url: clean || null, updated_at: new Date().toISOString() }, { onConflict: 'section_key' })
+    if (error) {
+      setBMsg(bannerErr(error.message))
+      return
+    }
+    setBanners({
+      ...banners,
+      [key]: { ...(banners[key] || { active: true }), section_key: key, link_url: clean || null },
+    })
+    setBMsg('Link salvo.')
+  }
+
+  const removeHomeBanner = async (key) => {
+    if (!window.confirm('Remover o banner desta seção da Home?')) return
+    setBMsg('')
+    const { error } = await supabase.from('home_banners').delete().eq('section_key', key)
+    if (error) {
+      setBMsg(bannerErr(error.message))
+      return
+    }
+    setBanners((b) => {
+      const c = { ...b }
+      delete c[key]
+      return c
+    })
+    setBMsg('Banner removido.')
+  }
 
   if (!allowed) {
     return (
@@ -71,6 +258,152 @@ const AdminPanel = () => {
               <span className="admin-tile-desc">{tile.desc}</span>
             </button>
           ))}
+        </div>
+
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-title">Telas visíveis para membros</div>
+          <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666' }}>
+            Desmarque para ocultar a tela do menu inferior de membros e líderes.
+            Admin sempre vê tudo. Salva automaticamente.
+          </p>
+          {visMsg && (
+            <div className={visMsg === 'Salvo.' ? 'form-ok' : 'form-alert'} role="status">
+              {visMsg}
+            </div>
+          )}
+          {navItems
+            .filter((item) => item.key !== 'home')
+            .map((item) => (
+              <label
+                key={item.key}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 0',
+                  borderBottom: '1px solid #f2f2f2',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={vis[item.key] !== false}
+                  onChange={(e) => toggleScreen(item.key, e.target.checked)}
+                />
+                <span style={{ fontWeight: 600, fontSize: 14 }}>{item.label}</span>
+                <span style={{ fontSize: 12, color: '#999', marginLeft: 'auto' }}>{item.path}</span>
+              </label>
+            ))}
+        </div>
+
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-title">Badges da Home</div>
+          <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666' }}>
+            Desmarque para esconder a caixa da tela Home. Salva automaticamente.
+          </p>
+          {wMsg && (
+            <div className={wMsg === 'Salvo.' ? 'form-ok' : 'form-alert'} role="status">
+              {wMsg}
+            </div>
+          )}
+          {homeWidgets.map((w) => (
+            <label
+              key={w.key}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '8px 0',
+                borderBottom: '1px solid #f2f2f2',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={widgets[w.key] !== false}
+                onChange={(e) => toggleWidget(w.key, e.target.checked)}
+              />
+              <span style={{ fontWeight: 600, fontSize: 14 }}>{w.label}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-title">Banners da Home</div>
+          <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666' }}>
+            Imagem de chamada no topo de cada caixa da Home (ex.: banner de doações).
+            Opcional: defina um link ao tocar e ative/desative. Salva por seção.
+          </p>
+          {bMsg && (
+            <div className={bMsg === 'Salvo.' || bMsg.includes('salvo') || bMsg.includes('removido') || bMsg.includes('Link') ? 'form-ok' : 'form-alert'} role="status">
+              {bMsg}
+            </div>
+          )}
+          {homeWidgets.map((w) => {
+            const b = banners[w.key]
+            return (
+              <div key={w.key} style={{ padding: '10px 0', borderBottom: '1px solid #f2f2f2' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600, fontSize: 14, flex: 1, minWidth: 110 }}>{w.label}</span>
+                  <label className="btn btn-ghost btn-small" style={{ cursor: 'pointer', margin: 0 }}>
+                    Escolher arquivo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        uploadHomeBanner(w.key, e.target.files[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                  {b?.image_url && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      onClick={() => removeHomeBanner(w.key)}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+
+                {b?.image_url && (
+                  <img
+                    src={b.image_url}
+                    alt={`Banner ${w.label}`}
+                    style={{
+                      display: 'block',
+                      maxWidth: 180,
+                      borderRadius: 6,
+                      marginTop: 8,
+                      border: '1px solid #ececec',
+                    }}
+                  />
+                )}
+
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    type="url"
+                    placeholder="Link ao tocar no banner (opcional)"
+                    defaultValue={b?.link_url || ''}
+                    onBlur={(e) => saveHomeBannerLink(w.key, e.target.value)}
+                    style={{ flex: 1, minWidth: 160 }}
+                  />
+                  {b?.image_url && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+                      <input
+                        type="checkbox"
+                        checked={b.active !== false}
+                        onChange={(e) => toggleHomeBanner(w.key, e.target.checked)}
+                      />
+                      Ativo
+                    </label>
+                  )}
+                </div>
+              </div>
+            )
+          })}
         </div>
       </main>
     </div>

@@ -38,12 +38,14 @@ const EBD = () => {
 
   const load = async () => {
     const { data: { user } } = await supabase.auth.getUser()
+    if (!mounted.current) return
     setIsLeader(LEADER_ROLES.includes(user?.user_metadata?.function_role))
 
     const lres = await supabase
       .from('ebd_lessons')
       .select('*')
       .order('lesson_number', { ascending: true })
+    if (!mounted.current) return
     if (lres.error) {
       setError(
         lres.error.code === '42P01' || (lres.error.message || '').includes('ebd_lessons')
@@ -55,6 +57,7 @@ const EBD = () => {
     }
 
     const cres = await supabase.from('ebd_course').select('total_lessons').eq('id', 1).maybeSingle()
+    if (!mounted.current) return
     if (!cres.error && cres.data) {
       setTotal(cres.data.total_lessons || 0)
       setTotalInput(String(cres.data.total_lessons || 0))
@@ -62,10 +65,12 @@ const EBD = () => {
 
     /* Membros (chamada da aula) */
     const mres = await supabase.from('members').select('id, name').order('name')
+    if (!mounted.current) return
     if (!mres.error && mres.data) setMembers(mres.data)
 
     /* Presenças marcadas */
     const ares = await supabase.from('ebd_attendance').select('lesson_id, member_id, present')
+    if (!mounted.current) return
     if (!ares.error && ares.data) {
       const map = {}
       ares.data.forEach((r) => {
